@@ -1,0 +1,6 @@
+version,split,tests,runs,strict_mean,strict_sd,lenient_mean,valid_sql_rate,clarify_accuracy,false_clarify_rate,refusal_accuracy,mean_seconds_per_query,crashed_runs
+abl_0,all,36,1,23,0.0,33,1.0,0.0,0.0,1.0,8.17,0
+abl_A,all,36,1,25,0.0,32,1.0,0.0,0.0,0.833,15.6,0
+abl_B,all,36,1,27,0.0,33,1.0,0.0,0.0,1.0,11.75,0
+abl_C,all,36,1,25,0.0,31,0.963,0.0,0.0,1.0,12.73,0
+abl_D,all,36,1,27,0.0,32,1.0,0.0,0.0,1.0,12.85,0

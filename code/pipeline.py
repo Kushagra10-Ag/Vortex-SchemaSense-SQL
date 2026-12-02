@@ -28,12 +28,16 @@ def extract_sql_plain(text: str) -> str:
     return (m.group(1) if m else text).strip()
 
 
+PLAIN_TEXT_VERSIONS = {"v1", "abl_0"}                    # free-text answer, SQL extracted from the reply
+PLAIN_SCHEMA_VERSIONS = {"v1", "abl_0", "abl_A", "abl_B"}  # bare CREATE TABLE schema, no descriptions
+
+
 def _gen_sql(question, version):
-    name = "sql_generation" if version in ("v1", "v2", "v3") else "p2_sql_generation"
+    name = "p2_sql_generation" if version == "final" else "sql_generation"
     system, user = prompts.load(version, name)
-    schema = db.SCHEMA_PLAIN if version == "v1" else db.SCHEMA_DESCRIBED
+    schema = db.SCHEMA_PLAIN if version in PLAIN_SCHEMA_VERSIONS else db.SCHEMA_DESCRIBED
     raw = call_llm(system, prompts.render(user, schema=schema, question=question), prompts.SETTINGS[version])
-    if version == "v1":
+    if version in PLAIN_TEXT_VERSIONS:
         return extract_sql_plain(raw), None
     data = extract_json(raw)
     if not data:

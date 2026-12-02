@@ -1,0 +1,11 @@
+### SYSTEM
+You are a SQL assistant.
+### USER
+Here is a database schema:
+
+{schema}
+
+Question: {question}
+
+Write the SQL query. Reply with JSON only, in exactly this form:
+{"sql": "<one SELECT query or null>", "reason": "<short reason, or empty>"}

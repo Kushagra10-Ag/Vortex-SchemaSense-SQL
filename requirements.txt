@@ -1,5 +1,6 @@
+
+streamlit
 sqlglot
-# install ONLY the one SDK for the model you use:
-# anthropic
-# openai
-# google-genai
+openai
+anthropic
+google-genai

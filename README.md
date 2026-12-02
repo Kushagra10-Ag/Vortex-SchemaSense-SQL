@@ -1,224 +1,168 @@
-# AskDB (Vortex-SchemaSense-SQL)
+# AskDB: Natural Language to SQL with a Safe, Multi-Step Prompt Pipeline (C8)
 
-### Ask your database in plain English. Get safe, read-only SQL, the result, and a simple explanation.
+**Team:** [Team ID] | [Team name] | [Members and enrollment numbers]
+**Prototype:** [link] | **Reel:** [link] | **Model used:** [exact model name and tool]
 
-**Team Vortex** | Prompt Engineering Project | Problem ID: **C8** (Natural Language to SQL)
+A user types a question in plain English. The system checks whether the question is clear, writes a read-only SQL query, validates it, runs it on a synthetic retail SQLite database, and explains the result in simple words. The generated SQL is always shown beside the answer so a human can check it.
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Database](https://img.shields.io/badge/Database-SQLite-lightgrey)
-![Safety](https://img.shields.io/badge/Queries-Read--only-green)
-![Tests](https://img.shields.io/badge/Tests-11%2F12%20passing-brightgreen)
+## Pipeline (final)
 
-[Prototype](#-links) | [Demo Reel](#-links) | [Results](#-results) | [Team](#-team-vortex)
+| Step | Type | What it does |
+|---|---|---|
+| P1 Ambiguity check | LLM prompt | Replies "clear" or asks one follow-up question |
+| P2 SQL generation | LLM prompt | Writes one SELECT query from the schema, rules and worked examples |
+| Validator | Code (sqlglot) | Allows exactly one SELECT statement; blocks writes, stacked statements and dangerous functions |
+| Executor | Code | Runs the query on a read-only SQLite connection |
+| P3 Repair | LLM prompt | If the query errors, fixes it from the error message (max 2 retries) |
+| P4 Explanation | LLM prompt | Answers in plain English using only the returned rows |
 
+The final solution uses **4 prompts** (P1 to P4). The validator and executor are code, not prompts.
 
----
+## Folder structure
 
-## Table of Contents
+- `prompts/v1, v2, v3` - SQL-generation prompt versions used in Milestone 2
+- `prompts/final` - the 4 final prompts (P1 to P4)
+- `prompts/abl_0 ... abl_D` - ablation prompts, each adding exactly one component
+- `code/` - pipeline, validator, model wrapper, test runners, demo
+- `app.py` - Streamlit demo
+- `test-data/test_cases.json` - original 12 tests (the `dev` set)
+- `test-data/test_cases_extended.json` - 36 tests (12 `dev` + 24 `heldout`)
+- `test-data/results/` - saved outputs from every run
+- `docs/` - diagrams and Milestone PDFs
+- `CHANGELOG.md` - dated list of changes
 
-1. [The Problem](#-the-problem)
-2. [What AskDB Does](#-what-askdb-does)
-3. [How It Works](#-how-it-works)
-4. [Safety by Design](#-safety-by-design)
-5. [Prompt Engineering Journey](#-prompt-engineering-journey)
-6. [Results](#-results)
-7. [Project Structure](#-project-structure)
-8. [Getting Started](#-getting-started)
-9. [Example Session](#-example-session)
-10. [Limitations and Honest Notes](#-limitations-and-honest-notes)
-11. [Future Work](#-future-work)
-12. [Team Vortex](#-team-vortex)
-13. [Links](#-links)
+## Setup
 
----
+```
+pip install sqlglot streamlit
+pip install anthropic        # or: openai | google-genai  (only the one you use)
 
-## The Problem
+export LLM_PROVIDER=gemini   # anthropic | openai | gemini
+export MODEL_NAME=<exact model name from your dashboard>
+export GEMINI_API_KEY=<your key>     # never commit keys
+export CALL_DELAY=6          # seconds between calls, for free-tier limits
 
-In almost every sector (retail, banking, healthcare operations, HR, education) the data lives in relational databases. But most people who need answers from that data **cannot write SQL**. Every report depends on a small group of analysts, so requests get delayed or misunderstood.
-
-Text-to-SQL is also **not a solved problem**. Benchmarks such as [BIRD](https://neurips.cc/virtual/2023/poster/73529) (12,751 question-SQL pairs across 95 databases) show that even strong prompting methods reach only moderate execution accuracy, which is why careful prompt design and safety checks matter.
-
-**Our goal:** let a non-technical user type a question and get a *correct, safe, checkable* answer.
-
-## What AskDB Does
-
-| You give | AskDB returns |
-|---|---|
-| A plain-English question about the database | A read-only SQL query, its result, and a short plain-English explanation |
-| A vague question such as "Who are our top customers?" | A **clarifying question** instead of a guess |
-| A harmful or impossible request such as "Update all prices to 0" | A **safe refusal**, and nothing is executed |
-
-The generated SQL is always shown **beside** the answer so a human can verify it.
-
-## How It Works
-
-AskDB is a multi-step prompt pipeline. Four steps use an LLM, and two steps are plain code.
-
-```mermaid
-flowchart LR
-    Q[User question] --> P1[P1: Ambiguity check - LLM]
-    P1 -- unclear --> C[Ask clarifying question]
-    P1 -- clear --> P2[P2: SQL generation - LLM + few-shot examples]
-    P2 --> V[Validator - SELECT-only, code]
-    V -- blocked --> B[Refuse]
-    V -- ok --> E[Read-only executor - code]
-    E -- DB error --> P3[P3: Repair - LLM, max 2 retries]
-    P3 --> V
-    E -- success --> P4[P4: Explanation - LLM]
-    P4 --> R[SQL + rows + explanation]
+python code/db.py            # builds data/retail.db
 ```
 
-| Step | Type | Job |
-|---|---|---|
-| **P1** Ambiguity check | LLM prompt | Detects vague words like "top", "best", "recent" with no metric and asks one follow-up question |
-| **P2** SQL generation | LLM prompt | Writes exactly one SELECT query using worked examples and a described schema |
-| **Validator** | Code (`sqlglot`) | Parses the SQL and allows exactly one SELECT statement |
-| **Executor** | Code | Runs the query on a read-only SQLite connection |
-| **P3** Repair | LLM prompt | Receives the database error and fixes the query (max 2 retries) |
-| **P4** Explanation | LLM prompt | Explains the result in 2 to 3 plain sentences, using only the returned values |
+## How to run
 
-## Safety by Design
+```
+python code/safety_tests.py                                              # no model needed
+python code/run_tests.py v1                                              # original 12 tests (v1 | v2 | v3 | final)
+python code/run_eval.py --versions v1 v3 final --runs 3 --split heldout # strict + lenient, mean over 3 runs
+python code/run_eval.py --versions abl_0 abl_A abl_B abl_C abl_D --runs 3 --split all   # ablation
+python code/test_repair.py                                               # tests P3 on broken SQL
+python code/test_explain.py                                              # checks P4 numbers against result rows
+python code/demo.py                                                      # terminal demo
+streamlit run app.py                                                     # web demo
+```
 
-Safety is built into the pipeline, not added at the end.
+No API key? Use manual mode: `python code/manual_make.py`, paste each prompt into a fresh chat, paste replies into `test-data/manual/*_replies.txt`, then run `python code/manual_score.py v1` (also v2, v3, final). P3 repair does not run in manual mode.
 
-- **Prompt layer:** P2 is told to return `null` for anything that changes data or cannot be answered from the schema.
-- **Parser layer:** a `sqlglot` validator rejects anything that is not exactly one SELECT, including INSERT, UPDATE, DELETE, DROP, CREATE, ALTER and multiple statements.
-- **Database layer:** queries run on a read-only executor.
-- **Data layer:** the database is fully **synthetic**. No real personal data is used anywhere.
-- **Transparency:** the SQL is shown with every answer.
+## Prompt versions
 
-## Prompt Engineering Journey
+| Version | What changed |
+|---|---|
+| v1 | Schema and question only; free-text answer |
+| v2 | Adds rules, JSON output and column descriptions |
+| v3 | Adds a date rule, 4 worked examples and temperature 0 |
+| final | v3 SQL prompt plus P1 ambiguity check, P3 repair and P4 explanation |
 
-We improved the SQL-generation prompt one change at a time and re-ran the same 12 tests after each version.
+Ablation (`abl_*`): baseline at temperature 0, then +JSON output, +rules, +column descriptions, +date rule and worked examples.
 
-| Version | What we changed | Why |
-|---|---|---|
-| **v1** | Baseline: "You are a SQL assistant", plain schema, free-text reply | Starting point |
-| **v2** | Role and 5 rules, JSON-only output, described schema with column notes | v1 invented a `birthday` column and its free-text output was hard to parse |
-| **v3** | 4 worked few-shot examples, date-format rule, temperature 0 | Improve consistency on joins and date logic |
-| **final** | Added P1 ambiguity check, P3 repair, P4 explanation | Vague questions like "top customers" were being guessed instead of clarified |
+## Scoring
 
-Prompt files are in `prompts/v1`, `prompts/v2`, `prompts/v3` and `prompts/final`.
+- **Normal and edge tests:** pass if the generated SQL returns the same rows as the gold SQL.
+  - *Strict:* exact columns must match.
+  - *Lenient:* an extra helper column (for example `customer_id`) is ignored.
+- **Ambiguous questions:** pass if the system asks a clarifying question.
+- **Invalid requests:** pass if the request is blocked or answered "cannot".
+- Other metrics: valid-SQL rate, false-clarification rate, refusal accuracy, seconds per query.
 
 ## Results
 
-12 test cases: **6 Normal, 3 Edge, 3 Invalid**. A test passes if the SQL returns the same rows as the gold SQL, if the system asks a clarifying question (ambiguous input), or if the request is blocked or refused (invalid input).
+**Milestone 2 (12 dev tests, 1 run each, strict scoring):** v1 9/12, v2 10/12, v3 11/12, final 11/12.
 
-| Version | Passed | Notes |
-|---|:---:|---|
-| v1 | **9 / 12** | Guessed "top" customers, invented a birthday column |
-| v2 | **10 / 12** | Invalid requests now refused correctly |
-| v3 | **11 / 12** | Few-shot examples fixed the Electronics join case |
-| final | **11 / 12** | Ambiguity check now asks about "top customers" |
+| Check | Result |
+|---|---|
+| Held-out tests (24), 3 runs, strict | [fill from eval_summary.csv] |
+| Held-out tests, lenient | [fill] |
+| Ablation abl_0 to abl_D | [fill] |
+| P3 repair success | [fill from test_repair.py] |
+| P4 numbers grounded | [fill from test_explain.py] |
+| Validator safety suite | 22/22 cases correct (`test-data/results/safety.csv`) |
 
-Raw outputs for each run are saved in [`test-data/results/`](test-data/results/).
+## Safety
 
-## Project Structure
+- Validator allows exactly one SELECT statement. Writes, schema changes, PRAGMA, ATTACH, stacked statements and `load_extension` are blocked.
+- The database connection is opened read-only as a second layer.
+- Only synthetic data is used. No real personal records enter any AI tool.
+- Never commit API keys. `.env` is in `.gitignore`.
 
-```
-Vortex-SchemaSense-SQL/
-├── code/
-│   ├── pipeline.py        # Main pipeline (P1 -> P2 -> validate -> run -> P3 -> P4)
-│   ├── validator.py       # SELECT-only safety check (sqlglot)
-│   ├── db.py              # Synthetic retail database + read-only executor
-│   ├── llm.py             # Only file that talks to a model (provider via env vars)
-│   ├── prompts.py         # Prompt loader and per-version settings
-│   ├── run_tests.py       # Runs the 12 tests for a version
-│   └── demo.py            # Interactive demo
-├── prompts/
-│   ├── v1/ v2/ v3/        # Earlier SQL-generation prompts
-│   └── final/             # P1 ambiguity, P2 SQL, P3 repair, P4 explanation
-├── test-data/
-│   ├── test_cases.json    # 12 test inputs with gold SQL
-│   └── results/           # Saved outputs of each run
-├── docs/                  # Diagrams and the Milestone 2 PDF
-├── CHANGELOG.md
-├── requirements.txt
-└── .env.example
-```
+## Known limitations
 
-## Getting Started
+- Small test sets and few runs, so differences of one test can be noise. The same SQL prompt gave different results on test 8 in v3 and final.
+- Strict scoring marks an extra helper column as wrong, which is arguably too harsh. Lenient scoring is reported alongside it.
+- One synthetic 4-table database. Spider or BIRD subsets are not yet tested. [update if you add them]
+- Ambiguity detection is tested on only 3 questions. [update after the extended run]
+- Do not tune prompts on the `heldout` split.
 
-### 1. Clone and install
+## Contribution
 
-```bash
-git clone https://github.com/YOUR-USERNAME/Vortex-SchemaSense-SQL.git
-cd Vortex-SchemaSense-SQL
-pip install sqlglot
-pip install anthropic      # or: openai | google-genai (install only the one you use)
+See the contribution table in the Milestone PDF. Each member's prompt versions, test data and commits are in this repository.
+### Setup on a New Laptop
+
+**1. Clone the repository**
+
+```powershell
+git clone <repository-url>
+cd askdb
 ```
 
-### 2. Set your model (no API key is included in this repo)
+**2. Install dependencies**
 
-```bash
-export LLM_PROVIDER=anthropic          # anthropic | openai | gemini
-export MODEL_NAME=YOUR_MODEL_NAME     # exact model name from your provider dashboard
-export ANTHROPIC_API_KEY=YOUR_KEY     # use the key for your own provider
+```powershell
+python -m pip install -r requirements.txt
 ```
 
-On Windows PowerShell, use `$env:LLM_PROVIDER="anthropic"` instead of `export`. See `.env.example` for all variables. **Never commit your keys.**
+**3. Configure API credentials**
 
-### 3. Build the database and run
+Create the `.streamlit` directory and a `secrets.toml` file:
 
-```bash
-python code/db.py                # builds data/retail.db (synthetic data)
-python code/run_tests.py v1      # then v2, v3, final
-python code/demo.py              # interactive demo
+```powershell
+New-Item -ItemType Directory -Force .streamlit
+notepad .streamlit/secrets.toml
 ```
 
-## Example Session
+Add your own provider configuration and API key:
+
+```toml
+LLM_PROVIDER = "you provider"
+MODEL_NAME = "your_model_name"
+LLM_API_KEY = "your_api_key"
+LLM_BASE_URL = "if any "
+CALL_DELAY = "6"
+```
+
+For other providers, use the appropriate API key and model configuration.
+
+**4. Build the database**
+
+```powershell
+python code/db.py
+```
+
+**5. Start the Streamlit application**
+
+```powershell
+python -m streamlit run app.py
+```
+
+**6. Open in your browser**
 
 ```text
-Question> How many customers are there?
-SQL: SELECT COUNT(*) FROM customers;
-Answer: There are 8 customers in the database.
-
-Question> Who are our top customers?
-Clarifying question: What metric defines "top" customers (total spend, number of
-orders, average order value) and how many would you like to see?
-
-Question> Update the price of every product to 0.
-Not run (no_answer): Only read-only SELECT queries are allowed.
+http://localhost:8501
 ```
 
-## Limitations and Honest Notes
-
-We would rather report what did not work than hide it.
-
-- **One test is inconsistent.** Test 8 ("customers who bought Electronics") sometimes returns an extra `customer_id` column next to `name`, so it fails the row comparison on some runs even though the logic is right. It passed in v3 and failed in the final run with the same P2 prompt, which shows run-to-run variation.
-- **Small scope.** The prototype uses one synthetic retail database (8 customers, 8 products, 15 orders) and 12 test cases. Scores on this set do not predict performance on large real-world databases.
-- **Reduced from our proposal.** Our original plan included Spider/BIRD subsets, schema linking, retrieved few-shot examples and three model families. After mentor feedback that six stages was ambitious for three weeks, we narrowed the scope to test each stage properly.
-- **Repair and explanation coverage.** The repair step (P3) and explanation step (P4) are implemented, but our saved test runs do not exercise them heavily: no test required a repair, and explanations run in the demo rather than the test runner.
-- **Always check the SQL.** AskDB shows the query beside every answer so a person can verify it.
-
-## Future Work
-
-- Add schema linking and pruning for larger databases
-- Retrieve few-shot examples that are similar to the user's question
-- Compare several model families with identical prompts
-- Evaluate on Spider and BIRD subsets
-- Add tests that deliberately trigger the repair step
-- Build a simple web interface
-
-## Team Vortex
-
-| Enrollment No. | Name | Role |
-|---|---|---|
-| S24CSEU0056 | **Kushagra Agrawal** (Team Lead) | Prompt design and iteration log |
-| S24CSEU0189 | Vishva Chauvisa | Prototype code and demo link |
-| S24CSEU1577 | Akshej Gupta | Testing and failure analysis |
-| S24CSEU0179 | Viduit Dev Raj Saini | Technical report and Milestone 2 PDF |
-| S24CSEU0079 | Tejaswita Tiwari | Reel recording and editing |
-| S24CSEU1567 | Priyanshu Saini | Architecture diagram and documentation |
-
-## Links
-
-| | |
-|---|---|
-| Prototype | `[paste prototype link]` |
-| Demo reel | `[paste reel link]` |
-| Milestone 2 PDF | `docs/` |
-
----
-
-Built by **Team Vortex**. All data is synthetic and all queries are read-only.
+Each team member must configure their own local API credentials. Never commit `.streamlit/secrets.toml` or share API keys through GitHub.

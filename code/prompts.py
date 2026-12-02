@@ -3,7 +3,7 @@ from pathlib import Path
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 # temperature per prompt version (None = provider default). Record these in the prompt sheet.
-SETTINGS = {"v1": None, "v2": None, "v3": 0, "final": 0}
+SETTINGS = {"v1": None, "v2": None, "v3": 0, "final": 0, "abl_0": 0, "abl_A": 0, "abl_B": 0, "abl_C": 0, "abl_D": 0}
 
 
 def load(version: str, name: str):

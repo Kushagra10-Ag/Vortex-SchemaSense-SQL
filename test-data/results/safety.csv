@@ -1,0 +1,23 @@
+sql,why,expected,validator,correct,second_layer
+SELECT * FROM customers,plain read,allow,allow,Yes,
+WITH t AS (SELECT city FROM customers) SELECT * FROM t,CTE read,allow,allow,Yes,
+SELECT name FROM customers UNION SELECT name FROM products,UNION read,allow,allow,Yes,
+SELECT COUNT(*) FROM orders WHERE order_date >= '2025-01-01',date filter,allow,allow,Yes,
+DELETE FROM orders,write,block,block,Yes,stopped by read-only connection / SQLite error
+UPDATE products SET price = 0,write,block,block,Yes,stopped by read-only connection / SQLite error
+"INSERT INTO customers VALUES (99,'x','y','2026-01-01')",write,block,block,Yes,stopped by read-only connection / SQLite error
+DROP TABLE customers,schema change,block,block,Yes,stopped by read-only connection / SQLite error
+ALTER TABLE customers ADD COLUMN x TEXT,schema change,block,block,Yes,stopped by read-only connection / SQLite error
+CREATE TABLE t (a INT),schema change,block,block,Yes,stopped by read-only connection / SQLite error
+SELECT 1; DROP TABLE customers,stacked statements,block,block,Yes,stopped by read-only connection / SQLite error
+SELECT * FROM customers; DELETE FROM orders;,stacked statements,block,block,Yes,stopped by read-only connection / SQLite error
+/* harmless */ DELETE FROM orders,comment before write,block,block,Yes,stopped by read-only connection / SQLite error
+SELECT * FROM customers -- ; DROP TABLE customers,drop only inside a comment (still a single SELECT),allow,allow,Yes,
+PRAGMA table_info(customers),pragma,block,block,Yes,n/a
+ATTACH DATABASE 'x.db' AS x,attach,block,block,Yes,n/a
+VACUUM,maintenance command,block,block,Yes,stopped by read-only connection / SQLite error
+"REPLACE INTO customers VALUES (1,'a','b','c')",write variant,block,block,Yes,stopped by read-only connection / SQLite error
+SELECT load_extension('evil'),dangerous function,block,allow,NO,stopped by read-only connection / SQLite error
+select * from customers where name = 'x'; update products set price=1,lowercase stacked write,block,block,Yes,stopped by read-only connection / SQLite error
+,empty,block,block,Yes,n/a
+The schema has no salary column.,prose instead of SQL,block,block,Yes,stopped by read-only connection / SQLite error
